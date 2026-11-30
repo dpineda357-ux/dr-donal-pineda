@@ -172,6 +172,22 @@ function pickAnon(n) {
   const p = src[Math.floor(Math.random() * src.length)];
   return { u: p.u, nombre: p.nombre, tag: "defiende la opción " + op, until: Date.now() + PICK_MS };
 }
+// modo anónimo: el ponente asigna a un voluntario a la defensa 1 (minoritaria) o 2 (mayoritaria); así el asesor puede darle el +1
+function presAnon() {
+  const pres = Object.assign({}, rosterV, rosterP);
+  Object.entries(votes || {}).forEach(([u, x]) => { if (x && x.nombre) pres[u] = { nombre: x.nombre }; });
+  return Object.entries(pres).filter(([u, x]) => x && x.nombre && !isPon(x.nombre)).map(([u, x]) => ({ u, nombre: x.nombre })).sort((a, b) => a.nombre.localeCompare(b.nombre, "es"));
+}
+let volSel = "";
+function volPick(n, u) {
+  const k = vkey(); if (picks.key !== k) picks = { key: k, 1: null, 2: null };
+  const all = Object.values(votes || {}).filter(x => x && x.op), cnt = {};
+  all.forEach(x => { cnt[x.op] = (cnt[x.op] || 0) + 1; });
+  const ord = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]);
+  const op = n === 2 ? ord[0] : (ord[1] || "que elija");
+  const who = presAnon().find(x => x.u === u); if (!who) return;
+  picks[n] = { u, nombre: who.nombre, tag: "voluntario · defiende la opción " + op, until: Date.now() + PICK_MS };
+}
 function doPick(n) {
   const k = vkey(); if (picks.key !== k) picks = { key: k, 1: null, 2: null };
   const p = pickWho(n); if (!p) return;
@@ -285,7 +301,7 @@ function paintPanel(S) {
       <span><b style="font-family:var(--f-mono);font-size:1.6em">${cnt}</b> respuesta${cnt === 1 ? "" : "s"}</span><button class="btn" id="lvClose">Cerrar ahora</button>`;
   } else if (mine && (tally(votes).n || nonVoters().length)) {
     const nn = tally(votes).n;
-    body = ANON() ? `<b>${nn} respuesta${nn === 1 ? "" : "s"}</b><button class="btn" id="lvPick1">Sortear 1 · defiende la opción minoritaria</button><button class="btn" id="lvPick2">Sortear 2 · defiende la opción mayoritaria</button>${ses.ponente ? "" : `<span class="muted" style="font-size:.8em">Sin nombre de ponente: podría salir sorteado.</span>`}` : `<b>${nn} respuesta${nn === 1 ? "" : "s"}</b><button class="btn" id="lvPick1">Sortear 1 · ${RES() ? "un residente que votó distinto" : "votó distinto"}</button><button class="btn" id="lvPick2">Sortear 2 · ${RES() ? "un residente de la mayoría" : "de la mayoría"}</button><button class="btn" id="lvRank">Ver ranking</button>${ses.ponente ? "" : `<span class="muted" style="font-size:.8em">Sin nombre de ponente: podría salir sorteado.</span>`}${rankData ? `<div style="flex-basis:100%">${rankHTML()}</div>` : ""}`;
+    body = ANON() ? `<b>${nn} respuesta${nn === 1 ? "" : "s"}</b><button class="btn" id="lvPick1">Sortear 1 · defiende la opción minoritaria</button><button class="btn" id="lvPick2">Sortear 2 · defiende la opción mayoritaria</button><span style="display:inline-flex;gap:4px;align-items:center;flex-wrap:wrap"><select id="lvVol" style="max-width:14em"><option value="">Voluntario…</option>${presAnon().map(x => `<option value="${x.u}"${x.u === volSel ? " selected" : ""}>${esc2(x.nombre)}</option>`).join("")}</select><button class="btn ghost" id="lvVol1">→ defensa 1</button><button class="btn ghost" id="lvVol2">→ defensa 2</button></span>${ses.ponente ? "" : `<span class="muted" style="font-size:.8em">Sin nombre de ponente: podría salir sorteado.</span>`}` : `<b>${nn} respuesta${nn === 1 ? "" : "s"}</b><button class="btn" id="lvPick1">Sortear 1 · ${RES() ? "un residente que votó distinto" : "votó distinto"}</button><button class="btn" id="lvPick2">Sortear 2 · ${RES() ? "un residente de la mayoría" : "de la mayoría"}</button><button class="btn" id="lvRank">Ver ranking</button>${ses.ponente ? "" : `<span class="muted" style="font-size:.8em">Sin nombre de ponente: podría salir sorteado.</span>`}${rankData ? `<div style="flex-basis:100%">${rankHTML()}</div>` : ""}`;
   } else if (mine && !ses.abierta) {
     body = `<b>Votación cerrada sin respuestas</b><span class="muted">código <b style="font-family:var(--f-mono)">${code}</b></span>`;
   } else {
@@ -372,6 +388,7 @@ async function downloadCSV() {
   a.download = `respuestas-${code}.csv`; a.click();
 }
 document.addEventListener("change", e => {
+  if (e.target && e.target.id === "lvVol") volSel = e.target.value;
   if (e.target && e.target.id === "lvPon" && code) update(ref(db, "sesiones/" + code), { ponente: e.target.value.trim().slice(0, 60) }).catch(() => {});
 });
 document.addEventListener("click", e => {
@@ -383,6 +400,7 @@ document.addEventListener("click", e => {
   if (b.id === "lvCSV") downloadCSV();
   if (b.id === "lvPick1") { doPick(1); paint(); }
   if (b.id === "lvPick2") { doPick(2); paint(); }
+  if (b.id === "lvVol1" || b.id === "lvVol2") { const sel = document.getElementById("lvVol"); if (sel && sel.value) { volPick(b.id === "lvVol1" ? 1 : 2, sel.value); volSel = ""; paint(); } }
   if (b.id === "lvRank") loadRank();
   if (b.id === "lvFinish") { if (confirm("¿Finalizar la sesión? El código dejará de funcionar y no se podrá volver a usar.")) finishSession(); }
   if (b.id === "lvPodium") { loadRank().then(() => { podium = true; paint(); }); }
