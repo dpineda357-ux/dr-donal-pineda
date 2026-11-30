@@ -91,6 +91,8 @@ function barsHTML(v, best) {
 
 const esc2 = x => A().esc(x);
 const RES = () => /residen/i.test(A().T.voters || "");
+// T.anon (Donal, 2026-11-29, benigna R2): en pantalla solo % por opción; sin nombres por opción, sin «Sin votar» con nombres, sin ranking a mitad de sesión; el sorteo asigna una opción a defender sin revelar el voto. El registro nominal queda en la base y en el CSV.
+const ANON = () => !!(A().T && A().T.anon);
 function namesHTML(v) {
   const g = { A: [], B: [], C: [], D: [] };
   Object.entries(v || {}).forEach(([u, x]) => { if (g[x.op]) g[x.op].push([u, x.nombre, RES() && x.anio ? x.anio : ""]); });
@@ -121,6 +123,7 @@ function nonVoters() {
 }
 let picks = { key: null, 1: null, 2: null };
 function pickWho(n) {
+  if (ANON()) return pickAnon(n);
   { // prioridad: quienes no han votado participan primero (residentes e internos)
     const taken0 = [picks[1], picks[2]].filter(p => p && p.u).map(p => p.u);
     const nov = nonVoters().filter(x => !taken0.includes(x.u));
@@ -152,6 +155,23 @@ function pickWho(n) {
   const p = r(pool);
   return { u: p.u, nombre: p.nombre, tag, until: Date.now() + PICK_MS };
 }
+// modo anónimo: sortea a cualquier presente (prioridad a quien no votó) y le asigna la opción que debe defender
+function pickAnon(n) {
+  const all = Object.entries(votes || {}).map(([u, x]) => ({ u, ...x })).filter(x => x.op);
+  const cnt = {}; all.forEach(x => { cnt[x.op] = (cnt[x.op] || 0) + 1; });
+  const ord = Object.keys(cnt).sort((a, b) => cnt[b] - cnt[a]);
+  if (!ord.length) return null;
+  const op = n === 2 ? ord[0] : ord[1];
+  if (!op) return { none: true };
+  const taken = [picks[1], picks[2]].filter(p => p && p.u).map(p => p.u);
+  const pres = Object.assign({}, rosterV, rosterP);
+  all.forEach(x => { pres[x.u] = { nombre: x.nombre }; });
+  const pool = Object.entries(pres).filter(([u, x]) => x && x.nombre && !isPon(x.nombre) && !taken.includes(u)).map(([u, x]) => ({ u, nombre: x.nombre }));
+  if (!pool.length) return null;
+  const nov = pool.filter(x => !(votes && votes[x.u])), src = nov.length ? nov : pool;
+  const p = src[Math.floor(Math.random() * src.length)];
+  return { u: p.u, nombre: p.nombre, tag: "defiende la opción " + op, until: Date.now() + PICK_MS };
+}
 function doPick(n) {
   const k = vkey(); if (picks.key !== k) picks = { key: k, 1: null, 2: null };
   const p = pickWho(n); if (!p) return;
@@ -168,7 +188,7 @@ function paintTurns(S) {
     if (pk && pk.dataset.sig === sig) return;
     if (!pk) { pk = document.createElement("div"); pk.className = "pk"; box.appendChild(pk); }
     pk.dataset.sig = sig;
-    pk.innerHTML = p.none ? `<span class="muted">Nadie votó distinto: pida un argumento a cualquiera.</span>`
+    pk.innerHTML = p.none ? `<span class="muted">${ANON() ? "Todos eligieron la misma opción: pida que alguien defienda otra." : "Nadie votó distinto: pida un argumento a cualquiera."}</span>`
       : `<div class="nm">${esc2(p.nombre)} <span class="muted" style="font-size:.6em;font-weight:400">(${esc2(p.tag)})</span></div><div class="bar"><i data-until="${p.until}" style="width:${Math.max(0, Math.min(100, (p.until - Date.now()) / PICK_MS * 100))}%"></i></div><div style="display:flex;gap:10px;align-items:center;margin-top:4px"><span class="muted pks" style="font-size:.8em"></span><button class="btn ghost" data-bonus="${p.u}" title="+1 por argumentar bien" style="padding:.1em .7em;font-size:.8em">+1 argumento</button><b class="pkb"></b></div>`;
   });
   paintBonus();
@@ -184,6 +204,7 @@ function paintSin(caso) {
   if (!tot || !(ses && ses.caso === caso)) { if (el) el.remove(); return; }
   if (!el) { el = document.createElement("div"); el.id = "lvSin"; el.style.cssText = "display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:.85em"; vc.insertAdjacentElement("afterend", el); }
   const MAXC = 12;
+  if (ANON()) { el.innerHTML = nv.length ? `<b>Sin votar: ${nv.length}</b>` : `<span class="muted">Todos los presentes votaron.</span>`; return; }
   el.innerHTML = nv.length ? `<b>Sin votar (${nv.length}):</b>` + nv.slice(0, MAXC).map(x => `<span class="vchip">${esc2(x.nombre)}</span>`).join("") + (nv.length > MAXC ? `<span class="vchip">+${nv.length - MAXC} más</span>` : "") + `<span class="muted">tienen prioridad en los sorteos</span>` : `<span class="muted">Todos los presentes votaron.</span>`;
 }
 function paintCols(S) {
@@ -193,7 +214,7 @@ function paintCols(S) {
   const show = !!(ses && !ses.cerrada && ses.caso === caso && !ses.abierta && t.n);
   const bonos = (ses && ses.bonos) || {}, mx = Math.max(...A().KEYS.map(k => t.c[k]));
   const g = { A: [], B: [], C: [], D: [] };
-  if (show) Object.entries(votes || {}).forEach(([u, x]) => { if (g[x.op]) g[x.op].push([x.nombre, u, RES() && x.anio ? x.anio : ""]); });
+  if (show && !ANON()) Object.entries(votes || {}).forEach(([u, x]) => { if (g[x.op]) g[x.op].push([x.nombre, u, RES() && x.anio ? x.anio : ""]); });
   const seenBest = (S.seen[caso] || []).includes(D.best);
   A().KEYS.forEach(k => {
     const col = document.querySelector('.vcol[data-k="' + k + '"]'); if (!col) return;
@@ -264,7 +285,7 @@ function paintPanel(S) {
       <span><b style="font-family:var(--f-mono);font-size:1.6em">${cnt}</b> respuesta${cnt === 1 ? "" : "s"}</span><button class="btn" id="lvClose">Cerrar ahora</button>`;
   } else if (mine && (tally(votes).n || nonVoters().length)) {
     const nn = tally(votes).n;
-    body = `<b>${nn} respuesta${nn === 1 ? "" : "s"}</b><button class="btn" id="lvPick1">Sortear 1 · ${RES() ? "un residente que votó distinto" : "votó distinto"}</button><button class="btn" id="lvPick2">Sortear 2 · ${RES() ? "un residente de la mayoría" : "de la mayoría"}</button><button class="btn" id="lvRank">Ver ranking</button>${ses.ponente ? "" : `<span class="muted" style="font-size:.8em">Sin nombre de ponente: podría salir sorteado.</span>`}${rankData ? `<div style="flex-basis:100%">${rankHTML()}</div>` : ""}`;
+    body = ANON() ? `<b>${nn} respuesta${nn === 1 ? "" : "s"}</b><button class="btn" id="lvPick1">Sortear 1 · defiende la opción minoritaria</button><button class="btn" id="lvPick2">Sortear 2 · defiende la opción mayoritaria</button>${ses.ponente ? "" : `<span class="muted" style="font-size:.8em">Sin nombre de ponente: podría salir sorteado.</span>`}` : `<b>${nn} respuesta${nn === 1 ? "" : "s"}</b><button class="btn" id="lvPick1">Sortear 1 · ${RES() ? "un residente que votó distinto" : "votó distinto"}</button><button class="btn" id="lvPick2">Sortear 2 · ${RES() ? "un residente de la mayoría" : "de la mayoría"}</button><button class="btn" id="lvRank">Ver ranking</button>${ses.ponente ? "" : `<span class="muted" style="font-size:.8em">Sin nombre de ponente: podría salir sorteado.</span>`}${rankData ? `<div style="flex-basis:100%">${rankHTML()}</div>` : ""}`;
   } else if (mine && !ses.abierta) {
     body = `<b>Votación cerrada sin respuestas</b><span class="muted">código <b style="font-family:var(--f-mono)">${code}</b></span>`;
   } else {
@@ -275,7 +296,7 @@ function paintPanel(S) {
 async function paintDebrief() {
   const el = $id("liveDebrief"); if (!el || !code) return;
   el.innerHTML = `<div class="panel stack"><h3>Respuestas por celular</h3><p class="muted" style="font-size:.85em">Código ${code}. Quedan guardadas con nombre en la base de datos. «Finalizar» cierra el código: no se puede volver a usar.</p>
-    <div style="display:flex;gap:8px;flex-wrap:wrap">${ses && ses.cerrada ? '<button class="btn primary" id="lvPodium">Ver podio</button>' : '<button class="btn primary" id="lvFinish">Finalizar sesión y mostrar podio</button>'}<button class="btn" id="lvRank">Ver ranking</button><button class="btn" id="lvCSV">Descargar respuestas (CSV)</button></div>${rankHTML()}</div>`;
+    <div style="display:flex;gap:8px;flex-wrap:wrap">${ses && ses.cerrada ? '<button class="btn primary" id="lvPodium">Ver podio</button>' : '<button class="btn primary" id="lvFinish">Finalizar sesión y mostrar podio</button>'}${ANON() ? "" : '<button class="btn" id="lvRank">Ver ranking</button>'}<button class="btn" id="lvCSV">Descargar respuestas (CSV)</button></div>${ANON() ? '<p class="muted" style="font-size:.8em">Modo anónimo: el registro nominal (quién eligió qué) está en el CSV; en pantalla solo el podio.</p>' : rankHTML()}</div>`;
 }
 
 function podiumRows() {
